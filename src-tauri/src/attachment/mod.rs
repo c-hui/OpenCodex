@@ -38,7 +38,7 @@ pub struct Live {
     pub metadata: Value,
     pub wrappers: Vec<Value>,
     pub marker: String,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub runtime_version: Option<crate::process::RuntimeVersion>,
 }
 #[derive(Clone)]

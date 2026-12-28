@@ -138,7 +138,7 @@ impl AppState {
                 Err(_) => None,
             };
             if let Some(path) = path {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 let observed = if let Some(entry) = running.get(id) {
                     entry
                         .service
@@ -152,7 +152,7 @@ impl AppState {
                 } else {
                     None
                 };
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "linux")))]
                 let observed = None;
                 value["installedVersion"] =
                     json!(self.versions.lock().await.lookup(&path, observed.as_ref()));
