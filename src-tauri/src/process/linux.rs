@@ -52,14 +52,24 @@ fn parse(pid: u32, exe: &Path, cmdline: &[u8], start: [u32; 2]) -> Option<Proces
         .split_terminator('\0')
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    // Chromium 会重写子进程标题，将 --type 合并到 argv[0] 中。
-    if args
-        .first()?
-        .split_ascii_whitespace()
-        .any(|v| v == "--type" || v.starts_with("--type="))
-    {
-        return None;
-    }
+    // Linux 版 ChatGPT 会把整个命令行写回 argv[0]，主进程的 CDP
+    // 端口和子进程的 --type 都可能在这里。按长选项边界保留路径内空格。
+    let args = if args.len() == 1 && args[0].contains(" --") {
+        let mut parts = args[0].split(" --");
+        let mut restored = vec![parts.next()?.to_owned()];
+        for part in parts {
+            match part.split_once(' ') {
+                Some((name, value)) if !name.contains('=') => {
+                    restored.push(format!("--{name}"));
+                    restored.push(value.to_owned());
+                }
+                _ => restored.push(format!("--{part}")),
+            }
+        }
+        restored
+    } else {
+        args
+    };
     let mut process = super::desktop_process(pid, exe.to_str()?.into(), &args)?;
     process.started = Some(start);
     Some(process)
@@ -116,6 +126,22 @@ mod tests {
             [3, 0]
         )
         .is_none());
+    }
+
+    #[test]
+    fn parses_rewritten_main_title() {
+        let p = parse(42, Path::new(APP), b"/usr/lib/chatgpt/ChatGPT --remote-debugging-address=127.0.0.1 --remote-debugging-port=19334\0", [3,0]).unwrap();
+        assert_eq!(p.port, Some(19334));
+        assert_eq!(p.profile, None);
+        let p = parse(
+            43,
+            Path::new(APP),
+            b"ChatGPT --user-data-dir=/tmp/my profile --remote-debugging-port 19335\0",
+            [4, 0],
+        )
+        .unwrap();
+        assert_eq!(p.profile.as_deref(), Some("/tmp/my profile"));
+        assert_eq!(p.port, Some(19335));
     }
 
     #[test]
