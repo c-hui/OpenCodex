@@ -18,6 +18,12 @@ cargo build --locked --manifest-path src-tauri/Cargo.toml
 ./src-tauri/target/debug/opencodex
 ```
 
+## 打包为 Debian 安装包
+
+安装上述构建依赖及 `libayatana-appindicator3-dev` 后，运行 `pnpm run launcher:dist:linux`。首次打包需要联网下载并校验 Tauri 的 GStreamer 插件。安装包默认输出到 `src-tauri/target/release/bundle/deb/`，架构与构建机器一致。
+
+在安装包目录中执行 `sudo apt install ./OpenCodex_3.0.1_amd64.deb`（将文件名换成实际构建产物）。安装后从应用菜单启动 OpenCodex。安装包只包含启动器及运行资源。桌面客户端须另行安装，账号、访问密码和自启动服务由各用户自行管理。
+
 ## 连接默认实例
 
 1. 在运行桌面端的同一用户和图形会话中打开启动器，选择默认实例，先使用本地模式并设置网页访问密码。
