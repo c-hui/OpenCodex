@@ -1,15 +1,4 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "bundle": {
-    "targets": ["deb"],
-    "publisher": "OpenCodex contributors",
-    "longDescription": "Manage local desktop instances and access them from a browser. Requires a compatible Codex or ChatGPT desktop installation.",
-    "linux": {
-      "deb": {
-        "section": "devel",
-        "depends": ["libgstreamer1.0-0"],
-        "files": { "/usr/share/doc/open-codex/copyright": "../LICENSE" }
-      }
-    }
-  }
+  "bundle": { "active": false }
 }

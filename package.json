@@ -13,7 +13,6 @@
     "launcher:dist:mac:arm64": "pnpm run pack dist:mac:arm64",
     "launcher:dist:mac:x64": "pnpm run pack dist:mac:x64",
     "launcher:dist:mac:all": "pnpm run pack dist:mac:all",
-    "launcher:dist:linux": "node scripts/build.mjs && node scripts/package.mjs dist:linux",
     "launcher:pack:win": "pnpm run pack pack:win",
     "launcher:dist:win": "pnpm run pack dist:win",
     "manager": "pnpm run dev",

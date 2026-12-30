@@ -34,8 +34,6 @@ const presets = new Map([
   ['dist:mac:arm64', [macArm64]],
   ['dist:mac:x64', [macX64]],
   ['dist:mac:all', [macArm64, macX64]],
-  // Linux 仅生成 Debian 安装包，沿用发布构建的路径脱敏设置。
-  ['dist:linux', [['--bundles', 'deb', '--ci', '--', '--locked']]],
   ['pack:win', [['--no-bundle']]],
   ['dist:win', [['--bundles', 'nsis']]],
 ]);
