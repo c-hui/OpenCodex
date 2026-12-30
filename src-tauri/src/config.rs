@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs,
+    num::NonZeroU32,
     path::{Path, PathBuf},
 };
 // 构建时从插件清单提取开关，不在宿主维护第二份插件列表。
@@ -13,6 +14,11 @@ static ENHANCEMENT_DEFAULTS: std::sync::LazyLock<std::collections::BTreeMap<Stri
     std::sync::LazyLock::new(|| {
         serde_json::from_str(include_str!("../../dist/enhancement-defaults.json")).unwrap()
     });
+
+// 旧配置缺少有效期时，与新建实例统一使用 24 小时。
+pub fn default_session_duration_hours() -> NonZeroU32 {
+    NonZeroU32::new(24).unwrap()
+}
 
 pub const DEFAULT_INSTANCE_ID: &str = "default";
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -29,6 +35,8 @@ pub struct Instance {
     pub web_port: u16,
     #[serde(default)]
     pub access_password: Option<String>,
+    #[serde(default = "default_session_duration_hours")]
+    pub session_duration_hours: NonZeroU32,
     #[serde(default)]
     pub lan: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -38,6 +46,11 @@ pub struct Instance {
     pub home: String,
 }
 impl Instance {
+    // 服务端会话与浏览器 Cookie 共用同一换算方式。
+    pub fn session_duration_secs(&self) -> u64 {
+        u64::from(self.session_duration_hours.get()) * 3600
+    }
+
     // 模型目录与用量记录来自同一个实例的 Codex 工作目录。
     pub fn codex_home(&self) -> PathBuf {
         if self.kind == "custom" {
@@ -156,6 +169,7 @@ impl Store {
                         port: 19334,
                         web_port,
                         access_password: None,
+                        session_duration_hours: default_session_duration_hours(),
                         lan: false,
                         lan_address: None,
                         executable: String::new(),
@@ -202,6 +216,10 @@ impl Store {
         }
         // 在旧版端口分配完成后迁移 ID，保留实例配置和用户设置的名称。
         for instance in &mut config.instances {
+            // 旧版依赖全局密码的开放实例，需设置独立密码后重新开放。
+            if instance.access_password.is_none() {
+                instance.lan = false;
+            }
             if instance.kind == "daily" && instance.id == "daily" {
                 instance.id = DEFAULT_INSTANCE_ID.into();
             }
@@ -299,6 +317,9 @@ impl Store {
         let mut ids = std::collections::HashSet::new();
         let mut ports = std::collections::HashSet::new();
         for i in &c.instances {
+            if i.lan && i.access_password.is_none() {
+                return Err(Error::message("config.errors.instancePasswordTooShort"));
+            }
             if !ids.insert(&i.id)
                 || !ports.insert(i.port)
                 || !ports.insert(i.web_port)
@@ -353,6 +374,7 @@ impl Store {
         web_port: Option<u16>,
         executable: String,
         access_password: Option<String>,
+        session_duration_hours: NonZeroU32,
     ) -> Result<Instance> {
         let id = uuid::Uuid::new_v4().to_string();
         let mut used: std::collections::HashSet<u16> = self
@@ -381,6 +403,7 @@ impl Store {
             port,
             web_port,
             access_password,
+            session_duration_hours,
             lan: false,
             lan_address: None,
             executable,
@@ -407,6 +430,9 @@ impl Store {
         if let Some(password) = p["password"].as_str().filter(|v| !v.is_empty()) {
             i.access_password = Some(instance_password_hash(password)?);
         }
+        if let Some(hours) = p.get("sessionDurationHours") {
+            i.session_duration_hours = NonZeroU32::deserialize(hours).map_err(err)?;
+        }
         if let Some(lan) = p["lan"].as_bool() {
             i.lan = lan;
         }
@@ -428,6 +454,7 @@ impl Store {
             i.executable = executable.into();
         }
         let changed = i.access_password != previous.access_password
+            || i.session_duration_hours != previous.session_duration_hours
             || i.lan != previous.lan
             || i.web_port != previous.web_port
             || i.port != previous.port
@@ -484,10 +511,13 @@ impl Store {
         let mut value = serde_json::to_value(&self.config).unwrap();
         value.as_object_mut().unwrap().remove("passwordHash");
         for instance in value["instances"].as_array_mut().unwrap() {
-            instance.as_object_mut().unwrap().remove("accessPassword");
+            // 启动器只需知道切换开放时是否需要先设密。
+            let password = instance.as_object_mut().unwrap().remove("accessPassword");
+            instance["hasAccessPassword"] = json!(password.is_some_and(|v| v.is_string()));
         }
         // 启动器显示读取异常，计数更新失败时由实例日志记录具体原因。
         value["counters"] = json!(crate::attachment::counters(&self.root));
+        value["defaultSessionDurationHours"] = json!(default_session_duration_hours());
         value["initialPassword"] = json!(self.initial_password);
         value["locale"] = json!(self.config.language.resolve().tag());
         value
@@ -534,7 +564,15 @@ mod tests {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let mut store = Store::load(root.clone()).unwrap();
         let a = store
-            .add("A".into(), String::new(), None, None, String::new(), None)
+            .add(
+                "A".into(),
+                String::new(),
+                None,
+                None,
+                String::new(),
+                None,
+                crate::config::default_session_duration_hours(),
+            )
             .unwrap();
         let mut old = serde_json::to_value(&store.config).unwrap();
         old["version"] = json!(2);
@@ -575,6 +613,7 @@ mod tests {
                 None,
                 String::new(),
                 None,
+                default_session_duration_hours(),
             )
             .unwrap();
         let b = store
@@ -585,6 +624,7 @@ mod tests {
                 None,
                 String::new(),
                 None,
+                default_session_duration_hours(),
             )
             .unwrap();
         assert_ne!(a.home, b.home);
@@ -607,10 +647,13 @@ mod tests {
                 None,
                 String::new(),
                 None,
+                default_session_duration_hours(),
             )
             .unwrap();
         assert!(!store.edit(&item.id, &json!({"name":"Renamed"})).unwrap());
-        assert!(store.edit(&item.id, &json!({"lan":true})).unwrap());
+        assert!(store
+            .edit(&item.id, &json!({"lan":true,"password":"test-password"}))
+            .unwrap());
         assert!(!store.save(&json!({"port":19600})).unwrap());
         let previous = serde_json::to_value(&store.config).unwrap();
         let saved = fs::read(root.join("instances.json")).unwrap();

@@ -26,20 +26,21 @@ pub struct Session {
 pub struct Auth {
     pub hash: String,
     uses_default_password: bool,
+    session_duration_secs: u64,
     pub sessions: HashMap<String, Session>,
     attempts: HashMap<String, (u64, u32)>,
 }
 impl Auth {
-    pub fn new(hash: String, uses_default_password: bool) -> Self {
+    pub fn new(hash: String, uses_default_password: bool, session_duration_secs: u64) -> Self {
         Self {
             uses_default_password,
+            session_duration_secs,
             hash,
             sessions: HashMap::new(),
             attempts: HashMap::new(),
         }
     }
     pub fn login(&mut self, password: &str, ip: String) -> Result<String> {
-        self.sessions.retain(|_, s| s.expires > now());
         self.attempts.retain(|_, (at, _)| now() - *at < 600);
         let rate = self.attempts.entry(ip.clone()).or_insert((now(), 0));
         if rate.1 >= 8 {
@@ -55,15 +56,20 @@ impl Auth {
             return Err(Error::message("gateway.auth.errors.invalidPassword"));
         }
         self.attempts.remove(&ip);
+        Ok(self.issue_session())
+    }
+    // 本机免密入口与密码登录共用会话有效期和注销逻辑。
+    pub(crate) fn issue_session(&mut self) -> String {
+        self.sessions.retain(|_, s| s.expires > now());
         let key = token();
         self.sessions.insert(
             key.clone(),
             Session {
                 owner: token(),
-                expires: now() + 28800,
+                expires: now() + self.session_duration_secs,
             },
         );
-        Ok(key)
+        key
     }
     pub fn get(&self, cookie: &str, name: &str) -> Option<Session> {
         let key = cookie
@@ -85,7 +91,7 @@ mod tests {
     #[test]
     fn logout_scoped_to_session() {
         let hash = crate::config::password_hash("test-password-2026").unwrap();
-        let mut auth = Auth::new(hash, true);
+        let mut auth = Auth::new(hash, true, 3600);
         let a = auth.login("test-password-2026", "test".into()).unwrap();
         let b = auth.login("test-password-2026", "test".into()).unwrap();
         let owner = auth

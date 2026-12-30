@@ -36,7 +36,7 @@ export function createAppHost({ transport, ports, session }) {
   async function attach(version) {
     const { Target, open } = runtime;
     const pair = new MessageChannel();
-    const callbacks = forwardingTarget(Target, (path, args) => callAt(page.services, path, args));
+    const callbacks = forwardingTarget((path, args) => callAt(page.services, path, args));
     class Local extends Target {
       get services() { return callbacks; }
     }
@@ -68,9 +68,11 @@ export function createAppHost({ transport, ports, session }) {
   function startPage() {
     const { Target, Stub, open } = runtime;
     bindings = createBindings(runtime, current);
-    const services = Object.fromEntries(Object.entries(desktop.services).map(([name, value]) => [
+    // 内部标签通道只供桥接层使用，页面继续看到原来的服务集合。
+    const entries = Object.entries(desktop.services).filter(([name]) => name !== 'openCodexPanels');
+    const services = Object.fromEntries(entries.map(([name, value]) => [
       name, value instanceof Stub
-        ? forwardingTarget(Target, (path, params) => bindings.invoke([name, ...path], params))
+        ? forwardingTarget((path, params) => bindings.invoke([name, ...path], params))
         : value
     ]));
     class Browser extends Target {
